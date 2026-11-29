@@ -61,6 +61,29 @@ RUN /opt/fyp/agentboard-env/bin/python -m pip install \
       tqdm==4.70.1 \
       jsonlines==4.0.0
 
+
+# ==========================================
+# SDAR-8B + ALFWorld standalone inference
+# ==========================================
+
+# Create a third isolated Python environment.
+# Reuse PyTorch 2.8 / CUDA 12.8 from the base image.
+RUN python -m venv \
+      --system-site-packages /opt/fyp/sdar-venv
+
+# SDAR inference dependencies
+RUN /opt/fyp/sdar-venv/bin/python -m pip install \
+      --no-cache-dir \
+      "transformers==4.57.1" \
+      "accelerate==1.15.0" \
+      "huggingface-hub==0.36.2" \
+      "safetensors==0.8.0" \
+      "einops==0.8.2" \
+      "sentencepiece==0.2.3" \
+      "ninja" \
+      "packaging"
+
+
 # Verify installed environments during image build
 RUN /opt/fyp/illada-venv/bin/python -c \
       "import torch, transformers, accelerate" && \
