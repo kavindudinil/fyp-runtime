@@ -35,12 +35,22 @@ RUN python -c \
 # 2. SYSTEM DEPENDENCIES
 # ============================================================
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-      curl \
-      ca-certificates \
-      bzip2 && \
-    rm -rf /var/lib/apt/lists/*
+
+# ============================================================
+# 2. VERIFY SYSTEM DEPENDENCIES
+#
+# Required utilities are already provided by the
+# RunPod PyTorch 2.8 / CUDA 12.8 base image.
+#
+# Avoid unnecessary apt-get update network failures.
+# ============================================================
+
+RUN set -eux; \
+    command -v curl; \
+    command -v bzip2; \
+    test -s /etc/ssl/certs/ca-certificates.crt; \
+    echo "System dependencies verified"
+
 
 # ============================================================
 # 3. ILLADA PYTHON ENVIRONMENT
