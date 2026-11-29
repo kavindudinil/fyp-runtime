@@ -1,6 +1,17 @@
 
-# RunPod PyTorch 2.8 / CUDA 12.8 base
-# Confirm this tag matches the currently working template.
+# ============================================================
+# FYP RUNPOD DOCKER IMAGE
+#
+# 1. iLLaDA inference       - Python 3.12
+# 2. AgentBoard / BabyAI    - Python 3.8
+# 3. SDAR-8B inference      - Python 3.12
+#
+# Base: PyTorch 2.8.0 / CUDA 12.8
+# GPU: NVIDIA A40
+#
+# Research files and model weights are stored on /workspace.
+# ============================================================
+
 FROM runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -8,18 +19,36 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV MAMBA_ROOT_PREFIX=/opt/fyp/mamba \
     PIP_NO_CACHE_DIR=1 \
     HF_HOME=/workspace/.cache/huggingface \
-    HF_HUB_CACHE=/workspace/.cache/huggingface/hub
+    HF_HUB_CACHE=/workspace/.cache/huggingface/hub \
+    HF_HUB_ENABLE_HF_TRANSFER=0
 
-# Fail rather than silently build against the wrong PyTorch.
-RUN python -c "import torch; assert torch.__version__.startswith('2.8.0'), torch.__version__"
+# ============================================================
+# 1. VERIFY BASE IMAGE
+# ============================================================
+
+RUN python -c \
+    "import torch; \
+     assert torch.__version__.startswith('2.8.0'), \
+     torch.__version__"
+
+# ============================================================
+# 2. SYSTEM DEPENDENCIES
+# ============================================================
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-      curl ca-certificates bzip2 && \
+      curl \
+      ca-certificates \
+      bzip2 && \
     rm -rf /var/lib/apt/lists/*
 
-# iLLaDA Python environment
-# Reuse PyTorch from the base image.
+# ============================================================
+# 3. ILLADA PYTHON ENVIRONMENT
+#
+# Existing working environment.
+# Do not change its Transformers version.
+# ============================================================
+
 RUN python -m venv \
       --system-site-packages /opt/fyp/illada-venv && \
     /opt/fyp/illada-venv/bin/python -m pip install \
@@ -35,7 +64,12 @@ RUN python -m venv \
       protobuf==7.36.2 \
       requests
 
-# Install Micromamba for AgentBoard Python 3.8
+# ============================================================
+# 4. MICROMAMBA
+#
+# Used for AgentBoard Python 3.8.
+# ============================================================
+
 RUN curl -fLsS \
       https://micro.mamba.pm/api/micromamba/linux-64/latest \
       | tar -xj -C /usr/local/bin \
@@ -43,9 +77,15 @@ RUN curl -fLsS \
     micromamba create -y \
       -p /opt/fyp/agentboard-env \
       -c conda-forge \
-      python=3.8.20 pip=24.3.1
+      python=3.8.20 \
+      pip=24.3.1
 
-# AgentBoard and BabyAI dependencies
+# ============================================================
+# 5. AGENTBOARD / BABYAI DEPENDENCIES
+#
+# Existing working environment.
+# ============================================================
+
 RUN /opt/fyp/agentboard-env/bin/python -m pip install \
       --no-cache-dir \
       numpy==1.24.4 \
@@ -61,44 +101,171 @@ RUN /opt/fyp/agentboard-env/bin/python -m pip install \
       tqdm==4.70.1 \
       jsonlines==4.0.0
 
+# ============================================================
+# 6. SDAR-8B STANDALONE INFERENCE ENVIRONMENT
+#
+# New isolated environment.
+#
+# Reuses PyTorch 2.8.0 + CUDA 12.8 from the base image.
+# Does not replace iLLaDA or AgentBoard dependencies.
+# ============================================================
 
-# ==========================================
-# SDAR-8B + ALFWorld standalone inference
-# ==========================================
-
-# Create a third isolated Python environment.
-# Reuse PyTorch 2.8 / CUDA 12.8 from the base image.
 RUN python -m venv \
       --system-site-packages /opt/fyp/sdar-venv
 
-# SDAR inference dependencies
+# Verify Python / PyTorch compatibility with FlashAttention.
+# This check does not require GPU access during image build.
+
+RUN /opt/fyp/sdar-venv/bin/python -c \
+      "import sys, torch; \
+       assert sys.version_info[:2] == (3, 12); \
+       assert torch.__version__.startswith('2.8.0'); \
+       assert torch.version.cuda == '12.8'; \
+       assert bool(torch._C._GLIBCXX_USE_CXX11_ABI); \
+       print('SDAR PyTorch compatibility verified')"
+
+# ============================================================
+# 7. SDAR PYTHON DEPENDENCIES
+#
+# Transformers 4.57.1 is used by the SDAR checkpoint.
+# ============================================================
+
 RUN /opt/fyp/sdar-venv/bin/python -m pip install \
       --no-cache-dir \
-      "transformers==4.57.1" \
-      "accelerate==1.15.0" \
-      "huggingface-hub==0.36.2" \
-      "safetensors==0.8.0" \
-      "einops==0.8.2" \
-      "sentencepiece==0.2.3" \
-      "ninja" \
-      "packaging"
+      transformers==4.57.1 \
+      accelerate==1.15.0 \
+      huggingface-hub==0.36.2 \
+      safetensors==0.8.0 \
+      einops==0.8.2 \
+      sentencepiece==0.2.3 \
+      ninja \
+      packaging \
+      psutil
 
+# ============================================================
+# 8. FLASHATTENTION 2.8.3
+#
+# Prebuilt wheel matching:
+# - Linux x86_64
+# - Python 3.12
+# - PyTorch 2.8
+# - CUDA 12
+# - CXX11 ABI TRUE
+#
+# Avoids compiling FlashAttention from source.
+# ============================================================
 
-# Verify installed environments during image build
+RUN set -eux; \
+    WHEEL="flash_attn-2.8.3+cu12torch2.8cxx11abiTRUE-cp312-cp312-linux_x86_64.whl"; \
+    curl -fL --retry 3 \
+      "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/${WHEEL//+/%2B}" \
+      -o "/tmp/${WHEEL}"; \
+    echo "f25da18657a87fc83dc1bfb8b7751b82246e9db355510226b674fd437c34b5fb  /tmp/${WHEEL}" \
+      | sha256sum -c -; \
+    /opt/fyp/sdar-venv/bin/python -m pip install \
+      --no-cache-dir \
+      --no-deps \
+      "/tmp/${WHEEL}"; \
+    rm -f "/tmp/${WHEEL}"
+
+# ============================================================
+# 9. MINIMAL VERL COMPATIBILITY HELPER
+#
+# The SDAR checkpoint imports:
+#
+# from verl.workers.actor.utils import _triton_available
+#
+# This provides only that verified helper.
+# It is NOT the full VERL training framework.
+# ============================================================
+
+RUN set -eux; \
+    SDAR_SITE=$(/opt/fyp/sdar-venv/bin/python -c \
+      "import sysconfig; print(sysconfig.get_paths()['purelib'])"); \
+    mkdir -p "${SDAR_SITE}/verl/workers/actor"; \
+    touch \
+      "${SDAR_SITE}/verl/__init__.py" \
+      "${SDAR_SITE}/verl/workers/__init__.py" \
+      "${SDAR_SITE}/verl/workers/actor/__init__.py"; \
+    printf '%s\n' \
+      'import os' \
+      'import importlib.util' \
+      '' \
+      'def _triton_available() -> bool:' \
+      '    if os.environ.get("TORCHDYNAMO_DISABLE", "0") not in ("0", ""):' \
+      '        return False' \
+      '    if importlib.util.find_spec("triton") is None:' \
+      '        return False' \
+      '    return True' \
+      > "${SDAR_SITE}/verl/workers/actor/utils.py"
+
+# ============================================================
+# 10. VERIFY ILLADA ENVIRONMENT
+# ============================================================
+
 RUN /opt/fyp/illada-venv/bin/python -c \
-      "import torch, transformers, accelerate" && \
-    /opt/fyp/agentboard-env/bin/python -c \
-      "import gym, gymnasium, minigrid"
+      "import torch, transformers, accelerate; \
+       assert transformers.__version__ == '4.53.2'; \
+       print('iLLaDA environment verified')"
+
+# ============================================================
+# 11. VERIFY AGENTBOARD / BABYAI ENVIRONMENT
+# ============================================================
+
+RUN /opt/fyp/agentboard-env/bin/python -c \
+      "import gym, gymnasium, minigrid; \
+       print('AgentBoard environment verified')"
+
+# ============================================================
+# 12. VERIFY SDAR ENVIRONMENT
+#
+# Verify dependencies and compiled FlashAttention imports.
+# This does not load the model checkpoint.
+# ============================================================
+
+RUN /opt/fyp/sdar-venv/bin/python -c \
+      "import torch; \
+       import transformers; \
+       import flash_attn; \
+       import einops; \
+       from flash_attn.ops.triton.layer_norm import rms_norm_fn; \
+       from verl.workers.actor.utils import _triton_available; \
+       from transformers.modeling_layers import GradientCheckpointingLayer; \
+       from transformers.integrations import use_kernel_forward_from_hub; \
+       assert transformers.__version__ == '4.57.1'; \
+       print('SDAR environment verified'); \
+       print('PyTorch:', torch.__version__); \
+       print('Transformers:', transformers.__version__); \
+       print('FlashAttention:', flash_attn.__version__)"
+
+# ============================================================
+# 13. CLEAN MICROMAMBA CACHE
+# ============================================================
 
 RUN micromamba clean -a -y
 
+# ============================================================
+# 14. EXISTING ILLADA SERVER STARTUP
+#
+# Preserve existing RunPod pre-start hook.
+# ============================================================
 
-
-# Start iLLaDA automatically using RunPod's pre-start hook
 COPY post_start.sh /pre_start.sh
+
 RUN chmod 755 /pre_start.sh
 
-
-
+# ============================================================
+# 15. GLOBAL VOLUME
+#
+# Existing files:
+#   /workspace/AgentBoard
+#   /workspace/illada-poc
+#
+# New SDAR experiment:
+#   /workspace/sdar-alfworld/models
+#   /workspace/sdar-alfworld/results
+#
+# No model weights are included in this Docker image.
+#
 # Preserve the RunPod base image's startup configuration.
-# Research source files and models remain on /workspace.
+# ============================================================
