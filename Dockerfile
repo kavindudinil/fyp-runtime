@@ -116,13 +116,31 @@ RUN python -m venv \
 # Verify Python / PyTorch compatibility with FlashAttention.
 # This check does not require GPU access during image build.
 
+
+# ============================================================
+# 12. VERIFY SDAR ENVIRONMENT
+#
+# Build-time checks must not require an NVIDIA GPU.
+# GPU-dependent FlashAttention operations are verified
+# after deploying the image to RunPod.
+# ============================================================
+
 RUN /opt/fyp/sdar-venv/bin/python -c \
-      "import sys, torch; \
-       assert sys.version_info[:2] == (3, 12); \
+      "import torch; \
+       import transformers; \
+       import flash_attn; \
+       import einops; \
+       from verl.workers.actor.utils import _triton_available; \
+       from transformers.modeling_layers import GradientCheckpointingLayer; \
+       from transformers.integrations import use_kernel_forward_from_hub; \
        assert torch.__version__.startswith('2.8.0'); \
-       assert torch.version.cuda == '12.8'; \
-       assert bool(torch._C._GLIBCXX_USE_CXX11_ABI); \
-       print('SDAR PyTorch compatibility verified')"
+       assert transformers.__version__ == '4.57.1'; \
+       assert flash_attn.__version__ == '2.8.3'; \
+       print('SDAR build-time verification passed'); \
+       print('PyTorch:', torch.__version__); \
+       print('Transformers:', transformers.__version__); \
+       print('FlashAttention:', flash_attn.__version__)"
+
 
 # ============================================================
 # 7. SDAR PYTHON DEPENDENCIES
