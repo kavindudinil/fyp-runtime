@@ -253,7 +253,7 @@ RUN printf '%s\n' \
 RUN /opt/fyp/sdar-venv/bin/python -c \
     "import importlib.metadata as md; \
      import torch, transformers, flash_attn, alfworld, textworld, gymnasium; \
-     from alfworld.agents.environment import AlfredTWEnv; \
+     from alfworld.agents.environment import get_environment; \
      from verl.workers.actor.utils import _triton_available; \
      from transformers.modeling_layers import GradientCheckpointingLayer; \
      from transformers.integrations import use_kernel_forward_from_hub; \
